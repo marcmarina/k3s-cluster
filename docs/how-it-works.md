@@ -7,7 +7,13 @@ k3s-cluster/
 │   ├── argocd/
 │   │   ├── application.yaml       ← synced by root
 │   │   └── values.yaml            ← read by argocd/application.yaml
+│   ├── alloy/
+│   │   ├── application.yaml
+│   │   └── values.yaml
 │   ├── kube-prometheus-stack/
+│   │   ├── application.yaml
+│   │   └── values.yaml
+│   ├── loki/
 │   │   ├── application.yaml
 │   │   └── values.yaml
 │   ├── drizzle-playground/application.yaml
@@ -293,6 +299,52 @@ hand-installed release was removed on 2026-10-05.
   run and upgraded separately. Point it at Prometheus at
   `http://kube-prometheus-stack-prometheus.monitoring.svc:9090` (from inside
   the cluster). Its dashboards are managed in Grafana itself, not here.
+
+## `apps/loki/application.yaml`: the log store
+
+Loki, in the `monitoring` namespace, with values from `apps/loki/values.yaml`.
+Same two-source pattern as `kube-prometheus-stack`, with `prune: true` and
+the `resources-finalizer` (deleting the Application deletes the stored logs
+too). To upgrade, bump the chart's `targetRevision`.
+
+- **`SingleBinary`**: one pod runs every Loki component. The chart's default
+  (`SimpleScalable`) needs object storage and separate read, write and
+  backend pods, which is too much for one node. `read`, `write` and
+  `backend` are set to 0 replicas, and the memcached caches, the nginx
+  gateway, the canary and the helm test are off.
+- **Storage**: chunks and the tsdb index on a 10Gi `local-path` volume, so
+  like Prometheus the data is tied to the node. 30 days of retention,
+  applied by the compactor.
+- **`auth_enabled: false`**: single tenant, so clients don't send an
+  `X-Scope-OrgID` header.
+- **Ingress**: served at `loki.home.com` through Traefik's `web` entrypoint.
+  It's an `extraObjects` Ingress forwarding `/` to the `loki` Service on
+  3100, because the chart's own ingress only forwards a fixed list of API
+  paths and misses some Grafana's Logs Drilldown uses. Loki has no login, so
+  like `prometheus.home.com` it's only reached through the local Caddy
+  server. Don't add it to public DNS.
+- **Grafana**: add a Loki datasource at `http://loki.home.com`.
+
+Added on 2026-12-02.
+
+## `apps/alloy/application.yaml`: log collection
+
+Grafana Alloy as a DaemonSet in `monitoring`, with values from
+`apps/alloy/values.yaml`. It tails every pod's logs and pushes them to
+`http://loki.monitoring.svc:3100`. Same pattern as `loki`.
+
+- **Through the API, not the disk**: `loki.source.kubernetes` reads logs
+  through the Kubernetes API (`pods/log`, granted by the chart's ClusterRole),
+  so the pods need no hostPath mounts.
+- **One node each**: `NODE_NAME` comes from the pod's `spec.nodeName`, and
+  discovery only selects pods on that node, so adding a node doesn't send
+  every log twice.
+- **Labels**: `namespace`, `pod`, `container` and `app` (the pod's
+  `app.kubernetes.io/name` label, else its `app` label). Loki also adds
+  `service_name` by itself. Query an app with e.g. `{namespace="monitoring",
+  app="loki"}`.
+
+Added on 2026-12-02.
 
 ## `apps/argocd/values.yaml`: ArgoCD's configuration
 

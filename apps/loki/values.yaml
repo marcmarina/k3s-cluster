@@ -1,0 +1,79 @@
+# Values for the loki chart (https://github.com/grafana/loki/tree/main/production/helm/loki)
+
+# One pod running every Loki component, storing on its own volume. The
+# chart's default (SimpleScalable) needs object storage and several pods
+deploymentMode: SingleBinary
+
+loki:
+  # Single tenant: no X-Scope-OrgID header needed
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+  storage:
+    type: filesystem
+  schemaConfig:
+    configs:
+      - from: "2026-12-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+  limits_config:
+    retention_period: 30d
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
+
+singleBinary:
+  replicas: 1
+  persistence:
+    storageClass: local-path
+    size: 10Gi
+
+# The scalable targets, off in SingleBinary mode
+read:
+  replicas: 0
+write:
+  replicas: 0
+backend:
+  replicas: 0
+
+# Memcached caches, the nginx gateway, the canary and the helm test add pods
+# a single-node homelab doesn't need
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+gateway:
+  enabled: false
+lokiCanary:
+  enabled: false
+test:
+  enabled: false
+
+# The chart's own ingress only forwards a fixed list of API paths, which
+# misses some that Grafana's Logs Drilldown uses, so forward everything.
+# Reached through the local Caddy server, which limits it to the LAN.
+# Loki has no auth, so don't expose this host publicly
+extraObjects:
+  - apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: loki
+      annotations:
+        traefik.ingress.kubernetes.io/router.entrypoints: web
+    spec:
+      ingressClassName: traefik
+      rules:
+        - host: loki.home.com
+          http:
+            paths:
+              - path: /
+                pathType: Prefix
+                backend:
+                  service:
+                    name: loki
+                    port:
+                      number: 3100
