@@ -11,9 +11,11 @@ loki:
     replication_factor: 1
   storage:
     type: filesystem
+  # Must start before the oldest line Alloy sends: on startup it reads each
+  # pod's whole log, and a line older than the schema fails the whole push
   schemaConfig:
     configs:
-      - from: "2026-12-01"
+      - from: "2024-01-01"
         store: tsdb
         object_store: filesystem
         schema: v13
